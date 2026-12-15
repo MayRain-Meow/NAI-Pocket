@@ -224,6 +224,14 @@ async function rpc(name,args) {
       if (preview) await new Promise(resolve=>setTimeout(resolve,800));
       return {status:200,headers:{'content-type':'image/png'},body:(preview ? previewImage(payload, generationCalls.length) : png).toString('base64')};
     }
+    if(url.hostname==='relay.example.test'&&url.pathname==='/custom/ai/generate-image-stream'){
+      const payload=JSON.parse(Buffer.from(args.body,'base64'));
+      generationCalls.push({host:url.hostname,authorization:args.headers.authorization,payload,accept:args.headers.accept});
+      const previewFrame='event: intermediate\ndata: {"image":"'+png.toString('base64')+'"}\r\n\r\n';
+      const finalFrame='event: final\r\ndata: {"image":"'+png.toString('base64')+'","seed":42}\r\n\r\n';
+      const stream=previewFrame+(payload.parameters.seed===42?finalFrame:'');
+      return {status:200,headers:{'content-type':'text/event-stream'},body:Buffer.from(stream).toString('base64')};
+    }
     if(url.hostname==='relay.example.test'&&url.pathname==='/v1/generate'){
       const payload=JSON.parse(Buffer.from(args.body,'base64'));
       generationCalls.push({host:url.hostname,authorization:args.headers.authorization,payload});

@@ -147,6 +147,20 @@ check('event streams', () => {
   assert.throws(() => parse('data: {"error":"queue full"}\n\n'), error => error.message === 'queue full' && error.status === 502);
 });
 
+check('SSE preview frames are not results, including interrupted and failed streams', () => {
+  const preview = `event: intermediate\ndata: {"image":"${jpeg.toString('base64')}"}\n\n`;
+  const final = `event: final\ndata: {"seed": 55,\ndata: "image":"${png.toString('base64')}"}\n\n`;
+  const stream = (': heartbeat\n\n' + preview + final + 'event: done\ndata: [DONE]\n\n').replaceAll('\n', '\r\n');
+  assert.deepEqual(parse(stream).buffer, png);
+  assert.equal(parse(stream).seed, 55);
+  assert.deepEqual(parse(`data: {"progress":1}\ndata: {"image":"${png.toString('base64')}"}\ndata: [DONE]`).buffer, png);
+  assert.throws(() => parse(preview), /最终图片/);
+  assert.throws(() => parse(preview + 'event: final\ndata: {"image":'), /不完整/);
+  assert.throws(() => parse(preview + 'event: error\ndata: {"message":"limit reached"}\n\n'), /limit reached/);
+  assert.throws(() => parse(`data: {"event_type":"intermediate","image":"${jpeg.toString('base64')}"}\n\ndata: [DONE]`), /最终图片/);
+  assert.throws(() => parse(preview + 'event: final\ndata: {"image":"http://cdn.invalid/out.png"}\n\n'), /HTTPS/);
+});
+
 check('bare base64 body', () => {
   const result = parse(png.toString('base64'));
   assert.equal(result.source, 'base64'); assert.deepEqual(result.buffer, png);

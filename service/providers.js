@@ -77,6 +77,7 @@ function storedRelays() {
     id: String(item.id),
     name: sanitizeAccountName(item.name, '第三方中转'),
     apiUrl: String(item.apiUrl || ''),
+    streamSse: item.streamSse === true,
     allowInsecureHttp: item.allowInsecureHttp === true,
     encryptedKey: String(item.encryptedKey || ''),
     createdAt: Math.max(0, Number(item.createdAt || 0)),
@@ -92,7 +93,7 @@ function relayRecord(providerId) {
 }
 
 // Create (no id) or update a relay. On update an empty key keeps the stored one.
-function saveRelay({ id = '', name, apiUrl, key, allowInsecureHttp = false } = {}) {
+function saveRelay({ id = '', name, apiUrl, key, streamSse, allowInsecureHttp = false } = {}) {
   if (!allowCustomRelays) throw relayError('此版本暂不支持自定义中转。', 403);
   const records = storedRelays();
   const url = validateRelayUrl(apiUrl, allowInsecureHttp);
@@ -103,6 +104,7 @@ function saveRelay({ id = '', name, apiUrl, key, allowInsecureHttp = false } = {
     if (!record) throw relayError('这个第三方中转已不存在。', 404);
     record.name = sanitizeAccountName(name, record.name);
     record.apiUrl = url;
+    if (streamSse !== undefined) record.streamSse = streamSse === true;
     record.allowInsecureHttp = allowInsecureHttp === true;
     if (String(key || '').trim()) record.encryptedKey = encryptToken(validateRelayKey(key));
     record.updatedAt = now;
@@ -110,7 +112,9 @@ function saveRelay({ id = '', name, apiUrl, key, allowInsecureHttp = false } = {
     return { providerId: `${RELAY_PREFIX}${record.id}`, providers: providerStatus() };
   }
   if (records.length >= MAX_RELAYS) throw relayError(`最多保存 ${MAX_RELAYS} 个第三方中转。`);
-  const record = { id: ids.next(), name: sanitizeAccountName(name, `中转 ${records.length + 1}`), apiUrl: url, allowInsecureHttp: allowInsecureHttp === true, encryptedKey: encryptToken(validateRelayKey(key)), createdAt: now, updatedAt: now };
+  const record = { id: ids.next(), name: sanitizeAccountName(name, `中转 ${records.length + 1}`), apiUrl: url,
+    streamSse: streamSse === true, allowInsecureHttp: allowInsecureHttp === true,
+    encryptedKey: encryptToken(validateRelayKey(key)), createdAt: now, updatedAt: now };
   records.push(record);
   setAppState(RELAYS_STATE_KEY, JSON.stringify(records));
   return { providerId: `${RELAY_PREFIX}${record.id}`, providers: providerStatus() };
@@ -128,7 +132,8 @@ function publicRelay(record) {
   catch (cause) { error = String(cause?.message || cause); }
   let host = '';
   try { host = new URL(record.apiUrl).host; } catch {}
-  return { id: `${RELAY_PREFIX}${record.id}`, name: record.name, label: record.name, endpoint: record.apiUrl, allowInsecureHttp: record.allowInsecureHttp === true, host, configured: Boolean(hint), tokenHint: hint, error };
+  return { id: `${RELAY_PREFIX}${record.id}`, name: record.name, label: record.name, endpoint: record.apiUrl,
+    streamSse: record.streamSse, allowInsecureHttp: record.allowInsecureHttp, host, configured: Boolean(hint), tokenHint: hint, error };
 }
 
 function validateOfficialToken(raw) {
@@ -495,6 +500,7 @@ function generationProvider(providerId, officialAccountId = '') {
     try { token = validateRelayKey(decryptToken(record.encryptedKey, `中转「${record.name}」的 Key`)); }
     catch (cause) { cause.status = 400; throw cause; }
     return { id: `${RELAY_PREFIX}${record.id}`, label: `中转 · ${record.name}`, apiUrl: validateRelayUrl(record.apiUrl, record.allowInsecureHttp), token,
+      ...(record.streamSse ? { streamSse: true } : {}),
       ...(record.allowInsecureHttp === true ? { allowInsecureHttp: true } : {}) };
   }
   const account = resolveOfficialAccount(officialAccountId);

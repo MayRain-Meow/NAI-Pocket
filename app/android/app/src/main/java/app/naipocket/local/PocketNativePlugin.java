@@ -298,14 +298,20 @@ public class PocketNativePlugin extends Plugin {
                 int status = connection.getResponseCode();
                 JSObject responseHeaders = new JSObject();
                 connection.getHeaderFields().forEach((name, values) -> { if (name != null) responseHeaders.put(name, String.join(", ", values)); });
-                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                String mime = connection.getContentType();
+                boolean sse = status >= 200 && status < 300 && "text/event-stream".equals(headers.optString("accept"))
+                    && mime != null && "text/event-stream".equalsIgnoreCase(mime.split(";", 2)[0].trim());
+                RelayEventStream events = sse ? new RelayEventStream() : null;
+                ByteArrayOutputStream bytes = sse ? events : new ByteArrayOutputStream();
                 InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 if (input != null) try (InputStream stream = input) {
-                    byte[] chunk = new byte[65536]; int read;
+                    byte[] chunk = new byte[65536]; int read, received = 0;
                     while ((read = stream.read(chunk)) != -1) {
                         if (cancelled.contains(id)) throw new InterruptedException();
-                        if (bytes.size() + read > 80 * 1024 * 1024) throw new java.io.IOException("Response too large");
-                        bytes.write(chunk, 0, read);
+                        received += read;
+                        if (received > 80 * 1024 * 1024) throw new java.io.IOException("Response too large");
+                        if (!sse) bytes.write(chunk, 0, read);
+                        else if (events.accept(chunk, read)) break;
                     }
                 }
                 if (cancelled.contains(id)) throw new InterruptedException();

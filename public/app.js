@@ -8408,7 +8408,7 @@ function renderRelayList() {
   const relays = relayCatalog();
   list.innerHTML = relays.map(relay => `
     <div class="provider-account-row${relay.error ? ' is-error' : ''}">
-      <span class="provider-account-copy"><strong>${escapeHtml(relay.name)}</strong><small>${escapeHtml(relay.error || [relay.host, relay.tokenHint, relay.source === 'env' ? '.env' : ''].filter(Boolean).join(' · '))}</small></span>
+      <span class="provider-account-copy"><strong>${escapeHtml(relay.name)}</strong><small>${escapeHtml(relay.error || [relay.host, relay.streamSse ? 'SSE' : '', relay.tokenHint, relay.source === 'env' ? '.env' : ''].filter(Boolean).join(' · '))}</small></span>
       <span class="provider-account-actions">
         <button class="ghost" type="button" data-edit-relay="${escapeHtml(relay.id)}">修改</button>
         ${relay.source === 'env' ? '' : `<button class="ghost danger" type="button" data-delete-relay="${escapeHtml(relay.id)}">删除</button>`}
@@ -8425,7 +8425,10 @@ function syncRelayForm() {
     kind.hidden = Boolean(editingRelayId) || !customAllowed;
   }
   const custom = editingRelayId ? editingRelayId.startsWith('relay:') : kind?.value === 'custom';
-  for (const node of [name, url, hint, $('#relayHttpField'), $('#relayExtraKey')]) if (node) node.hidden = !custom;
+  for (const node of [name, url, hint, $('#relayStreamField'), $('#relayHttpField'), $('#relayExtraKey')]) if (node) node.hidden = !custom;
+  const streaming = custom && $('#relayStreamSse')?.checked;
+  if ($('#relayStreamHint')) $('#relayStreamHint').hidden = !streaming;
+  if (url) url.placeholder = streaming ? 'https://…/ai/generate-image-stream' : 'https://…/generate-image';
   if (els.rbqApiKey) els.rbqApiKey.placeholder = editingRelayId.startsWith('relay:') ? '新的 Key；留空则不改' : custom ? '粘贴中转 Key' : '粘贴 RBQ API Key';
   if (els.saveRbqKeyButton) els.saveRbqKeyButton.textContent = editingRelayId ? '保存修改' : '保存';
   $('#cancelRelayEdit')?.classList.toggle('hidden', !editingRelayId);
@@ -8436,6 +8439,7 @@ function resetRelayForm() {
   if (els.rbqApiKey) els.rbqApiKey.value = '';
   if ($('#relayExtraKey')) $('#relayExtraKey').value = '';
   if ($('#relayAllowHttp')) $('#relayAllowHttp').checked = false;
+  if ($('#relayStreamSse')) $('#relayStreamSse').checked = false;
   syncRelayForm();
 }
 function beginRelayEdit(id) {
@@ -8445,6 +8449,7 @@ function beginRelayEdit(id) {
   if (relay.id.startsWith('relay:')) {
     $('#relayName').value = relay.name;
     $('#relayApiUrl').value = relay.endpoint || '';
+    if ($('#relayStreamSse')) $('#relayStreamSse').checked = relay.streamSse === true;
     $('#relayAllowHttp').checked = relay.allowInsecureHttp === true;
   }
   if (els.rbqApiKey) els.rbqApiKey.value = '';
@@ -8468,6 +8473,7 @@ async function saveCustomRelay() {
   if (extraKey && !firstKey) throw new Error('填写内部 NAI Key 时也要填写前半段 Key，或直接粘贴完整 Token。');
   const key = firstKey + extraKey;
   const body = { name: String($('#relayName')?.value || '').trim(), apiUrl: String($('#relayApiUrl')?.value || '').trim(), key,
+    streamSse: $('#relayStreamSse')?.checked,
     allowInsecureHttp: $('#relayAllowHttp')?.checked === true };
   if (!body.apiUrl) throw new Error('请填写中转的接口地址。');
   if (!editingRelayId && !key) throw new Error('请先粘贴中转 Key。');
@@ -12100,6 +12106,7 @@ function initBindings() {
   });
   els.saveRbqKeyButton?.addEventListener('click', () => saveRbqKey().catch(error => toast(error.message, 'error')));
   $('#relayKind')?.addEventListener('change', syncRelayForm);
+  $('#relayStreamSse')?.addEventListener('change', syncRelayForm);
   $('#cancelRelayEdit')?.addEventListener('click', resetRelayForm);
   $('#relayList')?.addEventListener('click', event => {
     const edit = event.target.closest('[data-edit-relay]');

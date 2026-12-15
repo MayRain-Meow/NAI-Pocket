@@ -742,6 +742,8 @@
                 </select>
                 <input id="relayName" type="text" maxlength="60" autocomplete="off" placeholder="名称" hidden="">
                 <input id="relayApiUrl" type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://…/generate-image" hidden="">
+                <label id="relayStreamField" class="check-label" hidden=""><input id="relayStreamSse" type="checkbox">流式生图（SSE）</label>
+                <p id="relayStreamHint" class="hint" hidden="">填写完整流式地址，只保存最终图片。<br>常见路径：<code>/ai/generate-image-stream</code></p>
                 <label id="relayHttpField" class="check-label" hidden=""><input id="relayAllowHttp" type="checkbox">允许此中转使用 HTTP（明文传输）</label>
                 <input id="rbqApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="粘贴 Key">
                 <input id="relayExtraKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="内部 NAI Key（需拼接时填写；已填完整 Token 则留空）" hidden="">

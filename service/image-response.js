@@ -75,7 +75,7 @@ export function sniffImageResponse(bytes) {
   const head = bytes[start];
   if (head === 0x7b || head === 0x5b) return 'json';
   const prefix = new TextDecoder().decode(bytes.subarray(start, start + 8));
-  if (/^(?:data:|event:|id:|:)/.test(prefix)) return 'sse';
+  if (/^(?:data:|event:|id:|retry:|:)/.test(prefix)) return 'sse';
   return 'unknown';
 }
 
@@ -181,24 +181,51 @@ export function createImageResponseParser({ binary, extractZipImage }) {
   }
 
   function fromEventStream(text, options) {
-    const payloads = [];
-    for (const line of text.split(/\r?\n/)) if (line.startsWith('data:')) payloads.push(line.slice(5).trim());
-    let lastJson = null;
-    for (let index = payloads.length - 1; index >= 0; index -= 1) {
-      const payload = payloads[index];
-      if (!payload || payload === '[DONE]') continue;
-      if (payload[0] === '{' || payload[0] === '[') {
-        let json;
-        try { json = JSON.parse(payload); } catch { continue; }
-        lastJson ??= json;
-        try { return { ...fromJson(json, options), source: 'sse' }; } catch {}
-        continue;
+    // A preview is itself a valid image. Never use it to rescue a failed or missing final.
+    let result, lastError, hasFinal = false;
+    // Some relays omit blank separators between complete JSON data lines.
+    const blocks = text.replace(/\r\n?/g, '\n').split(/\n\n+|\n(?=event:|data: *\[DONE\])|(?<=[}\]])\n(?=data: *[\[{])/);
+    for (const block of blocks) {
+      const data = [];
+      let event = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim().toLowerCase();
+        if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
       }
-      const buffer = embeddedImage(payload);
-      if (buffer) return imageResult(buffer, 'sse', options.defaultSeed);
+      const payload = data.join('\n').trim();
+      if (payload === '[DONE]') break;
+      if (event === 'intermediate' || event === 'preview') continue;
+      let json;
+      if (payload.startsWith('{') || payload.startsWith('[')) {
+        try { json = JSON.parse(payload); }
+        catch {
+          if (event === 'final' || event === 'error') throw Object.assign(new Error('中转流式响应不完整。'), { status: 502 });
+          continue;
+        }
+      }
+      const type = String(json?.event_type || json?.type || event).toLowerCase();
+      if (event === 'error' || type === 'error' || json?.error || json?.success === false) {
+        const message = upstreamErrorMessage(json) || (!json && payload.slice(0, 500)) || '中转流式生图失败。';
+        throw Object.assign(new Error(message), { status: 502 });
+      }
+      if (['intermediate', 'preview', 'progress'].includes(type) || json?.final === false) continue;
+      const final = event === 'final' || type === 'final' || json?.final === true;
+      if (hasFinal && !final) continue;
+      try {
+        if (json) result = { ...fromJson(json, options), source: 'sse' };
+        else {
+          const buffer = embeddedImage(payload);
+          if (buffer) result = imageResult(buffer, 'sse', options.defaultSeed);
+          else if (final) throw Object.assign(new Error('中转的最终事件中没有有效图片。'), { status: 502 });
+        }
+        if (final) hasFinal = true;
+      } catch (error) {
+        if (final) throw error;
+        lastError = error;
+      }
     }
-    if (lastJson) return { ...fromJson(lastJson, options), source: 'sse' };
-    throw new Error(options.noImageMessage);
+    if (result) return result;
+    throw lastError || Object.assign(new Error('流式响应已结束，但没有收到最终图片。'), { status: 502 });
   }
 
   // bytes: Uint8Array/Buffer of the whole body. Returns { kind: 'image', source, buffer, mime, seed, filename? }

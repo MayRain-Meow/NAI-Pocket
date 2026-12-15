@@ -41,6 +41,14 @@ test('successful generation response never resubmits after wrapper or download f
     assert.equal(f.controllers.size, 0);
   }
 });
+test('an interrupted native SSE request cannot enter either retry path', async () => {
+  for (const status of [0, 429, 504]) {
+    const f = fixture({ generateImage: async () => { throw Object.assign(new Error('stream lost'), { status, streamOutcomeUnknown: true }); } });
+    await f.worker.processOne(job());
+    assert.equal(f.status(), 'failed');
+    assert.ok(!f.effects.includes('retry') && !f.effects.includes('cooldown'));
+  }
+});
 test('cancel during response prevents saving', async () => {
   let saved = false; const f = fixture({ generateImage: async () => { f.cancel(); return {}; }, saveImage: async () => { saved = true; } });
   await f.worker.processOne(job()); assert.equal(saved, false); assert.equal(f.status(), 'cancelled'); assert.equal(f.controllers.size, 0);

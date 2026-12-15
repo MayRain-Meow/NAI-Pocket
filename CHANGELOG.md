@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.11 — Preview
+
+- Added: optional SSE generation per custom NovelAI relay. Use the full streaming endpoint supplied by the relay. Official accounts, RBQ and existing relays keep their current request format.
+- Improved: Android drops marked previews before handing the response to the app and can finish at the final event without waiting for disconnect. An interrupted stream does not save a preview or automatically repeat a potentially billed request.
+
 ## 0.7.10 — Preview
 
 - Added: V5 Precise Reference (NovelAI, 2026-11-24). V5 Full and V5 Curated take precise references as on NovelAI's site: 角色+画风 / 角色 / 画风 / 服装 (服装 is V5-only), a 「偏好同款服装」 switch on the character types, strength up to 5 and no Fidelity. Reference pictures are cut the way NovelAI's client does (scaled to cover the nearest V5 size and centre-cropped; a picture already at a V5 size is sent as it is). V5 Full · Medium has no Precise Reference and switching to it turns it off; V5 inpainting does not send precise references (NovelAI does not either) and the panel says so. New references start as 角色+画风 at strength 1, like NovelAI's.

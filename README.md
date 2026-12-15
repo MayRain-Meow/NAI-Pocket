@@ -51,6 +51,8 @@ Quality 质量词、UC 预设（Heavy / Light / Furry Focus / Human Focus）按�
 ### 官方账号或第三方中转
 可以同时保存多个 NovelAI 官方 Token；也可以在「管理第三方中转」里添加 RBQ，或其他与 NovelAI 生图接口兼容的中转，生成时随时切换。自定义中转优先使用 HTTPS；只提供 HTTP 时需在该中转中明确允许（会明文传输 Key、提示词和图片，请只用于你信任的服务与网络）。
 
+中转要求 NovelAI SSE 时，选择「NovelAI 兼容」，填写中转给出的完整流式接口地址，再勾选「流式生图（SSE）」。只保存最终图片，不显示逐步预览。若连接中断，请先在中转确认是否已出图，再决定是否重试。
+
 <p align="center">
 <img src="docs/screenshots/editor.png" width="200" alt="四栏 Tag 编辑">
 <img src="docs/screenshots/helpers.png" width="200" alt="辅助功能">

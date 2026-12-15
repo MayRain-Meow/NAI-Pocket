@@ -45,6 +45,23 @@ test('a custom relay is saved, listed without its key, and routes generation', (
   assert.deepEqual(route, { id: 'relay:relay-id-0001', label: '中转 · 我的中转', apiUrl: 'https://relay.example.com/ai/generate-image', token: 'sk-relay-key-123456' });
 });
 
+test('SSE is per relay, opt-in, and independent of the exact endpoint and saved key', () => {
+  const { providers, store } = service();
+  const apiUrl = 'https://relay.example.com/custom/image?stream=1';
+  const key = 'synthetic-key-123';
+  const { providerId } = providers.saveRelay({ name: 'SSE', apiUrl, key, streamSse: true });
+  const other = providers.saveRelay({ name: 'Normal', apiUrl, key, streamSse: 'true' });
+  const reloaded = service({ store }).providers;
+  assert.deepEqual(reloaded.providerStatus().relays.map(r => r.streamSse), [true, false]);
+  assert.equal(reloaded.generationProvider(other.providerId).streamSse, undefined);
+  reloaded.saveRelay({ id: providerId, apiUrl, name: 'Renamed' });
+  assert.equal(reloaded.generationProvider(providerId).streamSse, true);
+  assert.equal(reloaded.generationProvider(providerId).apiUrl, apiUrl);
+  reloaded.saveRelay({ id: providerId, apiUrl, streamSse: false });
+  assert.equal(reloaded.generationProvider(providerId).streamSse, undefined);
+  assert.equal(reloaded.generationProvider(providerId).token, key);
+});
+
 test('updating keeps the key when none is given; deleting removes the route', () => {
   const { providers } = service();
   providers.saveRelay({ name: 'A', apiUrl: 'https://a.example.com/gen', key: 'first-key-123' });

@@ -241,6 +241,7 @@ async function generateImage(state, seed, options = {}) {
   let timedOut = false;
   let imageReceived = false;
   let generationResponseReceived = false;
+  let streamAwaitingResponse = false;
 
   const abortFromCaller = () => {
     cancelledByCaller = true;
@@ -306,23 +307,28 @@ async function generateImage(state, seed, options = {}) {
       throw error;
     }
     const payload = buildPayload(requestState, seed, media);
+    const streaming = provider.streamSse === true;
+    if (streaming) payload.parameters.stream = 'sse';
     const requestId = correlationId();
     emit('info', 'request', `已向${provider.label}发送生成请求，正在等待响应。`, {
       requestId, provider: provider.id, model: payload.model, action: payload.action, timeoutMs: settings.naiTimeoutMs
     });
+    // Native HTTP resolves after reading the result. A broken stream can hide an already billed 2xx.
+    streamAwaitingResponse = streaming;
     const response = await http.fetch(provider.apiUrl, {
       method: 'POST',
       allowInsecureHttp: provider.allowInsecureHttp === true,
       headers: {
         Authorization: `Bearer ${provider.token}`,
         'Content-Type': 'application/json',
-        Accept: 'application/json',
+        Accept: streaming ? 'text/event-stream' : 'application/json',
         'x-correlation-id': requestId
       },
       body: JSON.stringify(payload),
       signal: controller.signal
     });
 
+    streamAwaitingResponse = false;
     const contentType = response.headers.get('content-type') || '';
     const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
     emit(response.ok ? 'info' : 'warn', 'response', `${provider.label}已响应 · HTTP ${response.status}`, {
@@ -345,6 +351,9 @@ async function generateImage(state, seed, options = {}) {
     // The body is identified by its bytes (image, ZIP, JSON, event stream, bare base64), so a
     // relay that labels or wraps the image differently still works; a JSON link is followed once.
     const readImageBody = (buffer, bodyType, { allowUrl, bodySeed }) => {
+      if (streaming && allowUrl && !buffer.length) {
+        throw Object.assign(new Error('流式响应已结束，但没有收到最终图片。'), { status: 502 });
+      }
       const kind = responseParser.sniff(buffer);
       const structured = kind === 'json' || kind === 'sse';
       if (!structured) emit('info', 'received', `已收到 NovelAI 返回数据 · ${Math.round(buffer.length / 1024)} KB`, { requestId, bytes: buffer.length, contentType: bodyType });
@@ -384,10 +393,12 @@ async function generateImage(state, seed, options = {}) {
       emit('error', 'timeout', message, { timeoutMs: settings.naiTimeoutMs });
       const timeoutError = new Error(message);
       timeoutError.status = 504;
+      if (streamAwaitingResponse) timeoutError.streamOutcomeUnknown = true;
       if (imageReceived) timeoutError.imageReceived = true;
       if (generationResponseReceived) timeoutError.generationResponseReceived = true;
       throw timeoutError;
     }
+    if (streamAwaitingResponse) error.streamOutcomeUnknown = true;
     if (imageReceived) error.imageReceived = true;
     if (generationResponseReceived) error.generationResponseReceived = true;
     throw error;

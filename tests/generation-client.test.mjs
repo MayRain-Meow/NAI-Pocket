@@ -14,6 +14,8 @@ const client = createGenerationClient({
     requests++;
     assert.equal(url, 'https://fixture.invalid/generate');
     const payload = JSON.parse(options.body);
+    assert.equal(payload.parameters.stream, undefined);
+    assert.equal(options.headers.Accept, 'application/json');
     assert.equal(payload.parameters.seed, 42);
     if (mode === 'rate') return new Response('fixture limit', { status: 429, headers: { 'retry-after': '4' } });
     return Response.json({ images: [{ image: image.toString('base64'), seed: 42 }] });
@@ -31,12 +33,13 @@ assert.equal(requests, 2, 'cancelled generation never dispatches');
 console.log('shared generation: async provider, JSON image, rate-limit and cancellation passed without upstream calls');
 
 const relayRequests = [], relayEvents = [];
+let streamSse = false;
 let relayReply = () => new Response('not an image', { status: 200 });
 const relay = createGenerationClient({
   settings: { naiTimeoutMs: 2000 }, assets: {}, binary: Buffer, inflateRaw: zlib.inflateRawSync,
   ids: { request: () => 'test01' },
   generationProvider: async () => ({ id: 'relay:fixture', label: '测试中转', token: 'fixture-key-unused',
-    apiUrl: 'http://fixture.invalid/image/chami', allowInsecureHttp: true }),
+    apiUrl: 'http://fixture.invalid/image/chami', allowInsecureHttp: true, streamSse }),
   http: { async fetch(url, init) { relayRequests.push({ url, ...init }); return relayReply(url); } }
 });
 const queue = createQueueControl({ settings: {} });
@@ -57,8 +60,39 @@ assert.deepEqual(relayRequests.map(r => [r.method, r.url, r.allowInsecureHttp]),
   ['POST', 'http://fixture.invalid/image/chami', true], ['GET', 'http://cdn.invalid/generated.png', true]
 ]);
 assert.equal(relayRequests[0].headers.Authorization, 'Bearer fixture-key-unused');
+assert.equal(relayRequests[0].headers.Accept, 'application/json');
+assert.equal(JSON.parse(relayRequests[0].body).parameters.stream, undefined);
 assert.equal(relayRequests[1].headers, undefined, 'the generated-image host never receives the relay token');
 relayReply = url => url.includes('fixture.invalid')
   ? Response.json({ url: 'https://cdn.invalid/generated.png' }) : new Response('missing', { status: 404 });
 await assert.rejects(relay.generateImage(state, 42), error => error.generationResponseReceived === true && !queue.retryable(error));
 console.log('shared relay: explicit HTTP, exact endpoint, credential-free download, wrapped errors and 2xx retry guard passed');
+
+streamSse = true;
+relayRequests.length = 0;
+const preview = 'event: intermediate\ndata: {"image":"preview"}\n\n';
+const finalImage = Buffer.concat([image, Buffer.alloc(64)]);
+relayReply = () => new Response(new ReadableStream({ start(controller) {
+  for (const part of [preview, 'event: fi', 'nal\ndata: {"image":"', finalImage.toString('base64'), '","seed":43}\n\ndata: [DONE]\n\n']) {
+    controller.enqueue(new TextEncoder().encode(part));
+  }
+  controller.close();
+} }), { headers: { 'content-type': 'text/event-stream' } });
+const streamed = await relay.generateImage(state, 42);
+assert.deepEqual(streamed.buffer, finalImage);
+assert.equal(streamed.seed, 43);
+assert.equal(relayRequests.length, 1);
+assert.equal(relayRequests[0].url, 'http://fixture.invalid/image/chami');
+assert.equal(relayRequests[0].headers.Accept, 'text/event-stream');
+assert.equal(JSON.parse(relayRequests[0].body).parameters.stream, 'sse');
+assert.equal(state.params.stream, undefined);
+relayReply = () => new Response(preview);
+await assert.rejects(relay.generateImage(state, 42), error => error.generationResponseReceived && !queue.retryable(error));
+relayReply = () => new Response('');
+await assert.rejects(relay.generateImage(state, 42), error => /最终图片/.test(error.message) && !queue.retryable(error));
+relayReply = () => { throw new Error('native transport interrupted'); };
+await assert.rejects(relay.generateImage(state, 42), error => error.streamOutcomeUnknown && !error.generationResponseReceived && !queue.retryable(error));
+relayReply = () => new Response('busy', { status: 429 });
+await assert.rejects(relay.generateImage(state, 42), error => error.status === 429 && queue.retryable(error));
+assert.equal(relayRequests.length, 5);
+console.log('shared relay: SSE request, final image, interruption and explicit rate limit passed');

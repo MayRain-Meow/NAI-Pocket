@@ -70,9 +70,11 @@ async function processOne(job) {
       return;
     }
 
-    const message = String(error?.message || error).slice(0, 4000);
+    const prefix = error?.streamOutcomeUnknown ? '流式请求中断，未自动重试。请先在中转确认是否已出图。' : '';
+    const message = (prefix + String(error?.message || error)).slice(0, 4000);
     const status = Number(error?.status || 0);
-    if (!error?.imageReceived && !error?.generationResponseReceived && status === 429 && attempts <= settings.rateLimitRetries) {
+    const unsafeToReplay = error?.imageReceived || error?.generationResponseReceived || error?.streamOutcomeUnknown;
+    if (!unsafeToReplay && status === 429 && attempts <= settings.rateLimitRetries) {
       const delayMs = rateLimitDelayMs(error);
       const until = clock.now() + delayMs;
       await setAppState('queue_rate_limit_until', String(until));
@@ -82,7 +84,7 @@ async function processOne(job) {
       await store.pending(job.id, retryMessage, true);
       return;
     }
-    if (retryable(error) && status !== 429 && attempts <= settings.maxRetries) {
+    if (status !== 429 && retryable(error) && attempts <= settings.maxRetries) {
       const delayMs = Math.min(30_000, 3000 * attempts);
       await appendJobLog(job.id, 'warn', 'retry-wait', `生成异常，将在 ${Math.ceil(delayMs / 1000)} 秒后重试：${message}`, { status, delayMs });
       await store.pending(job.id, message, false);
